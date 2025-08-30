@@ -233,6 +233,19 @@ userinit(void)
   release(&p->lock);
 }
 
+void
+procnum(uint64 *dst)
+{
+  *dst = 0;
+  struct proc *p;
+  // 不需要锁进程 proc 结构，因为我们只需要读取进程列表，不需要写
+  for (p = proc; p < &proc[NPROC]; p++) {
+     // 不是 UNUSED 的进程位，就是已经分配的
+    if (p->state != UNUSED)
+      (*dst)++;
+  }
+}
+
 // Grow or shrink user memory by n bytes.
 // Return 0 on success, -1 on failure.
 int
@@ -290,6 +303,8 @@ fork(void)
   np->cwd = idup(p->cwd);
 
   safestrcpy(np->name, p->name, sizeof(p->name));
+  
+  np->trace_mask = p->trace_mask;
 
   pid = np->pid;
 
