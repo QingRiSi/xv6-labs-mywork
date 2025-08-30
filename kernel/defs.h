@@ -171,6 +171,11 @@ uint64          walkaddr(pagetable_t, uint64);
 int             copyout(pagetable_t, uint64, char *, uint64);
 int             copyin(pagetable_t, char *, uint64, uint64);
 int             copyinstr(pagetable_t, char *, uint64, uint64);
+int uvmcowcopy(pagetable_t pagetable, uint64 va);  // COW页复制（分配新页+解除COW）
+
+void increase_rc(void *pa);  // 增加物理页引用计数
+void decrease_rc(void *pa);  // 减少物理页引用计数
+int get_rc(void *pa);
 
 // plic.c
 void            plicinit(void);

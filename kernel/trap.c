@@ -65,9 +65,25 @@ usertrap(void)
     intr_on();
 
     syscall();
-  } else if((which_dev = devintr()) != 0){
+  }else if((r_scause() ==13 || r_scause() ==15)){
+    uint64 va = r_stval();
+    //保证当前页地址有效
+    if (va >= MAXVA ||
+    (va <= PGROUNDDOWN(p->trapframe->sp)
+    && va >= PGROUNDDOWN(p->trapframe->sp) - PGSIZE))
+    {
+      p->killed = 1;
+    }
+    else if(uvmcowcopy(p->pagetable, va) != 0){
+    //判断页是否是COW页，并且为其实际分配内存
+      p->killed = 1;
+    }
+  } 
+    else if((which_dev = devintr()) != 0){
     // ok
-  } else {
+    }
+
+    else {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());
     p->killed = 1;
