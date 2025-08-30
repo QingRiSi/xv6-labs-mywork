@@ -311,6 +311,16 @@ r_ra()
   return x;
 }
 
+// 读取 s0 寄存器的值（s0 即帧指针 fp）
+static inline uint64 r_fp() {
+    uint64 x;  // 用于暂存 s0 寄存器的值
+    // 内嵌汇编：将 s0 寄存器的值移动到变量 x 中
+    // "mv %0, s0"：RISC-V 指令，mv（move）将 s0 的值赋给 %0（%0 是占位符，对应变量 x）
+    // : "=r"(x)：输出操作数，"=r" 表示将结果存入通用寄存器，最终写入变量 x
+    asm volatile("mv %0, s0" : "=r"(x));
+    return x;  // 返回 s0 的值（即当前栈帧的 fp）
+}
+
 // flush the TLB.
 static inline void
 sfence_vma()

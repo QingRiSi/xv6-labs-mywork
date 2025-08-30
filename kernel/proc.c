@@ -102,6 +102,11 @@ allocproc(void)
       release(&p->lock);
     }
   }
+  // 初始化alarm 相关参数
+  p->alarmticks = 0;
+  p->handler = 0;
+  p->passedticks = 0;
+
   return 0;
 
 found:
@@ -112,6 +117,10 @@ found:
     release(&p->lock);
     return 0;
   }
+  
+  // 初始化trapframecopy：指向同一页内偏移512字节的位置
+  // 转换为char*计算字节偏移，再转回struct trapframe*
+  p->trapframecopy = (struct trapframe*)((char*)p->trapframe + 512);
 
   // An empty user page table.
   p->pagetable = proc_pagetable(p);
@@ -136,6 +145,10 @@ found:
 static void
 freeproc(struct proc *p)
 {
+  p->alarmticks = 0;
+  p->handler = 0;
+  p->passedticks = 0;
+
   if(p->trapframe)
     kfree((void*)p->trapframe);
   p->trapframe = 0;

@@ -103,4 +103,10 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  int alarmticks;              // 时钟间隔
+  void (*handler)();           // 处理动作
+  int passedticks;
+  struct trapframe *alarm_tf;  // 保存闹钟触发前的陷阱帧
+  int alarm_pending;           // 标记是否有未处理的闹钟（0：无，1：有）
+  struct trapframe *trapframecopy;
 };
