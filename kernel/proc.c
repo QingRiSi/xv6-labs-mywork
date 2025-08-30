@@ -34,12 +34,13 @@ procinit(void)
       // Allocate a page for the process's kernel stack.
       // Map it high in memory, followed by an invalid
       // guard page.
-      char *pa = kalloc();
-      if(pa == 0)
-        panic("kalloc");
-      uint64 va = KSTACK((int) (p - proc));
-      kvmmap(va, (uint64)pa, PGSIZE, PTE_R | PTE_W);
-      p->kstack = va;
+      //char *pa = kalloc();
+      //if(pa == 0)
+        //panic("kalloc");
+      //uint64 va = KSTACK((int) (p - proc));
+      //kvmmap(va, (uint64)pa, PGSIZE, PTE_R | PTE_W);
+      //p->kstack = va;
+      kvminithart();
   }
   kvminithart();
 }
@@ -121,6 +122,22 @@ found:
     return 0;
   }
 
+  p->kernel_pagetable = proc_kvminit();
+  if (p->kernel_pagetable == 0) {
+    freeproc(p);
+    release(&p->lock);
+    return 0;
+  }
+  // 初始化当前内核页表的内核栈
+  char *pa = kalloc();
+  if (pa == 0)
+    panic("kalloc");
+  // 将内核栈映射到用户内核页表固定的部分
+  uint64 va = KSTACK((int)0);
+  // 添加kernel stack的映射到用户的kernel pagetable中
+  ukvmmap(p->kernel_pagetable, va, (uint64)pa, PGSIZE, PTE_R | PTE_W);
+  p->kstack = va;
+
   // Set up new context to start executing at forkret,
   // which returns to user space.
   memset(&p->context, 0, sizeof(p->context));
@@ -139,8 +156,22 @@ freeproc(struct proc *p)
   if(p->trapframe)
     kfree((void*)p->trapframe);
   p->trapframe = 0;
+ 
+  // 删除内核栈
+  if (p->kstack) {
+    // 通过页表地址， kstack虚拟地址 找到最后一级的页表项
+    pte_t* pte = walk(p->kernel_pagetable, p->kstack, 0);
+    if (pte == 0)
+      panic("freeproc : kstack");
+    // 删除页表项对应的物理地址
+    kfree((void*)PTE2PA(*pte));
+  }
+
   if(p->pagetable)
     proc_freepagetable(p->pagetable, p->sz);
+  // 删除kernel pagetable
+  if (p->kernel_pagetable)
+    proc_freekernelpagetable(p->kernel_pagetable);
   p->pagetable = 0;
   p->sz = 0;
   p->pid = 0;
@@ -150,6 +181,25 @@ freeproc(struct proc *p)
   p->killed = 0;
   p->xstate = 0;
   p->state = UNUSED;
+}
+
+void 
+proc_freekernelpagetable(pagetable_t pagetable){
+    if (pagetable == 0)
+    	return;
+    for (int i = 0; i < 512; ++i) {
+    pte_t pte = pagetable[i];
+    if ((pte & PTE_V)) {
+      pagetable[i] = 0;
+      if ((pte & (PTE_R | PTE_W | PTE_X)) == 0) {
+        uint64 child = PTE2PA(pte);
+        proc_freekernelpagetable((pagetable_t)child);
+      }
+    } else if (pte & PTE_V) {
+      panic("proc free kernelpagetable : leaf");
+    }
+  }
+  kfree((void*)pagetable);
 }
 
 // Create a user page table for a given process,
@@ -220,6 +270,7 @@ userinit(void)
   // and data into it.
   uvminit(p->pagetable, initcode, sizeof(initcode));
   p->sz = PGSIZE;
+  kvmcopymappings(p->pagetable, p->kernel_pagetable, 0, p->sz); // 同步程序内存映射到进程内核页表中
 
   // prepare for the very first "return" from kernel to user.
   p->trapframe->epc = 0;      // user program counter
@@ -238,18 +289,41 @@ userinit(void)
 int
 growproc(int n)
 {
-  uint sz;
+  uint64 sz, newsz;  // 使用uint64匹配xv6内存地址类型
   struct proc *p = myproc();
-
+  
   sz = p->sz;
   if(n > 0){
-    if((sz = uvmalloc(p->pagetable, sz, sz + n)) == 0) {
+    // 扩展内存：计算新大小
+    newsz = sz + n;
+    // 扩展用户页表
+    if((newsz = uvmalloc(p->pagetable, sz, newsz)) == 0) {
       return -1;
     }
+    // 同步扩展到内核页表（注意变量名正确拼写）
+    if(kvmcopymappings(p->pagetable, p->kernel_pagetable, sz, n) != 0) {
+      uvmdealloc(p->pagetable, newsz, sz);  // 回滚用户页表
+      return -1;
+    }
+    sz = newsz;  // 更新大小
   } else if(n < 0){
-    sz = uvmdealloc(p->pagetable, sz, sz + n);
+    // 收缩内存：计算新大小
+    newsz = sz + n;
+    if(newsz < 0)  // 防止负数
+      return -1;
+    
+    // 计算需要释放的页数
+    uint64 npages = (sz - newsz) / PGSIZE;
+    
+    // 先同步收缩内核页表（使用uvmunmap，注意参数正确）
+    uvmunmap(p->kernel_pagetable, newsz, npages, 1);
+    
+    // 再收缩用户页表
+    uvmdealloc(p->pagetable, sz, newsz);
+    
+    sz = newsz;  // 更新大小
   }
-  p->sz = sz;
+  p->sz = sz;  // 最终更新进程的内存大小
   return 0;
 }
 
@@ -268,7 +342,8 @@ fork(void)
   }
 
   // Copy user memory from parent to child.
-  if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
+  if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0||
+     kvmcopymappings(np->pagetable, np->kernel_pagetable, 0, p->sz) < 0){
     freeproc(np);
     release(&np->lock);
     return -1;
@@ -473,11 +548,17 @@ scheduler(void)
         // before jumping back to us.
         p->state = RUNNING;
         c->proc = p;
+	// 在切换任务前，将用户内核页表替换到stap寄存器中
+        w_satp(MAKE_SATP(p->kernel_pagetable));
+        // 清除快表缓存
+        sfence_vma();
         swtch(&c->context, &p->context);
 
         // Process is done running for now.
         // It should have changed its p->state before coming back.
-        c->proc = 0;
+        // 该进程执行结束后，将SATP寄存器的值设置为全局内核页表地址
+        kvminithart();
+	c->proc = 0;
 
         found = 1;
       }
