@@ -309,6 +309,35 @@ sys_open(void)
       return -1;
     }
     ilock(ip);
+
+    // symbolic link
+    int depth = 0; // depth limit
+    char target[MAXPATH];
+    // try to trace
+    while(depth < 10 && ip->type == T_SYMLINK && !(omode & O_NOFOLLOW)) {
+      // get path
+      if(readi(ip, 0, (uint64)target, 0, MAXPATH) <= 0) {
+        iunlockput(ip);
+        end_op();
+        return -1;
+      }
+      iunlockput(ip);
+      
+      // not exists
+      if((ip = namei(target)) == 0) { 
+        end_op();
+        return -1;
+      }
+      ilock(ip);
+      depth++;
+    }
+
+    if(depth >= 10) {
+      iunlockput(ip);
+      end_op();
+      return -1;
+    }
+
     if(ip->type == T_DIR && omode != O_RDONLY){
       iunlockput(ip);
       end_op();
@@ -349,6 +378,36 @@ sys_open(void)
   end_op();
 
   return fd;
+}
+
+uint64
+sys_symlink(void)
+{
+  char target[MAXPATH], path[MAXPATH];
+  struct inode *ip;
+
+  if(argstr(0, target, MAXPATH) < 0 || argstr(1, path, MAXPATH) < 0)
+    return -1;
+
+  begin_op();
+
+  // create a symbolic link file
+  ip = create(path, T_SYMLINK, 0, 0);
+  if(ip == 0){
+    end_op();
+    return -1;
+  }
+
+  // write path to inode
+  if(writei(ip, 0, (uint64)target, 0, strlen(target)) != strlen(target)){
+    iunlockput(ip);
+    end_op();
+    return -1;
+  }
+
+  iunlockput(ip);
+  end_op();
+  return 0;
 }
 
 uint64
