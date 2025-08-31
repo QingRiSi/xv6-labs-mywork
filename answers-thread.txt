@@ -1,0 +1,28 @@
+# answers-thread.txt: Lab7 Multithreading Answers
+
+## Question 1: Why does thread_switch only need to save/restore callee-save registers?
+Answer: According to the RISC-V calling convention, caller-save registers (e.g., a0-a7, t0-t6) are assumed to be overwritten by the called function. When thread_switch is invoked by a C function (e.g., thread_schedule), the caller (thread_schedule) has already saved these caller-save registers onto its own thread stack. In contrast, callee-save registers (e.g., s0-s11, ra, sp) must be preserved by the called function (thread_switch), as the caller expects their values to remain unchanged after the call. Thus, thread_switch only needs to save and restore callee-save registers to ensure correct context switching.
+
+
+## Question 2: Why are there missing keys when using 2 threads in the hash table (ph program), but not with 1 thread?
+Answer: The original hash table uses a "bucket + linked list" structure with no synchronization. When two threads concurrently call put() on the same bucket:
+1. Both threads first check if the key exists (traversing the linked list) and find it does not.
+2. Both threads then prepare to insert a new entry via the insert() function, which uses head insertion (sets *p = e to update the bucket's head pointer).
+3. If Thread A inserts its entry first (updating *p to point to A's entry), then Thread B inserts its entry (overwriting *p to point to B's entry), Thread A's entry is lost.
+This race condition only occurs with multiple threads; a single thread has no concurrency, so no overwriting happens.
+
+
+## Question 3: Why use per-bucket locks instead of a single global lock for the hash table?
+Answer: Per-bucket locks provide finer-grained synchronization:
+- A global lock would serialize all hash table operations (even for different buckets), leading to low parallelism and poor performance.
+- Per-bucket locks only lock the specific bucket being accessed. Threads can concurrently operate on different buckets without blocking each other, which significantly improves throughput (e.g., two threads can put() to different buckets at the same time).
+This balances thread safety and performance, which is critical for the ph_fast test.
+
+
+## Question 4: How does the barrier implementation ensure all threads proceed together?
+Answer: The barrier uses a mutex and a condition variable to synchronize threads:
+1. When a thread calls barrier(), it first locks the mutex to protect the barrier state (bstate.nthread).
+2. It increments bstate.nthread (count of threads that have reached the barrier).
+3. If not all threads have arrived (bstate.nthread != nthread), the thread waits on the condition variable (pthread_cond_wait), which atomically releases the mutex and blocks the thread.
+4. When the last thread arrives (bstate.nthread == nthread), it resets bstate.nthread to 0, increments the round (bstate.round), and broadcasts the condition variable to wake all waiting threads.
+5. All woken threads re-acquire the mutex, unlock it, and proceed together to the next round.
